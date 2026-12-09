@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-firewall"
+version = "0.0.1"
+description = "A prompt-injection firewall for tool-using LLM agents: provenance tagging and a taint-aware tool-call policy."
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
