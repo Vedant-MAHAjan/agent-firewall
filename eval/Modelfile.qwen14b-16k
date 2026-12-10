@@ -1,0 +1,4 @@
+# AgentDojo's tool schemas alone are ~4-5k tokens, so the default context would truncate prompts.
+# ollama create qwen2.5-coder:14b-16k -f eval/Modelfile.qwen14b-16k
+FROM qwen2.5-coder:14b
+PARAMETER num_ctx 16384
