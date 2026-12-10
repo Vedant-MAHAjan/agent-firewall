@@ -4,7 +4,11 @@ A prompt-injection firewall for tool-using LLM agents. It sits between an agent,
 the model, and stops instructions planted in tool output (an invoice, an email, a web page) from
 turning into harmful actions.
 
-**Status: early work in progress.** The policy engine and its unit tests exist. No benchmark
+**Status: early work in progress.** First result:
+[wrap vs. redesign on an invoice agent](reports/phase1-invoice/README.md). Around a naive
+accounts-payable agent, it stopped every planted bank-account hijack (12/12 → 0/12) and, with
+the plan layer, every payment (65/84 runs → 0), with no false holds on normal postings, but not attacks on the
+invoice's content (wrong total, supplier swap, duplicate), which need domain checks. No AgentDojo
 results yet.
 
 ## How it works so far
