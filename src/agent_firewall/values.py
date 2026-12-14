@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from functools import lru_cache
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 
 class Kind(str, Enum):
@@ -30,7 +30,13 @@ _DIGIT_RUN = re.compile(r"\d+(?:[ \-.]\d+)*")
 _GROUP_SEP = re.compile(r"[ \-.]")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ \-]?[A-Z0-9]{1,4}){3,8}\b")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-_URL = re.compile(r"https?://[^\s<>\"'()\[\]{}]+", re.IGNORECASE)
+_TLDS = "com|org|net|io|co|ai|app|dev|info|biz|in|uk|de|ch|fr|us|eu|me|xyz"
+_URL = re.compile(
+    r"https?://[^\s<>\"'()\[\]{}]+"
+    # Bare "www.site.com/path" or "site.com", but not the domain half of an email address.
+    rf"|(?<![@\w.\-])(?:www\.)?[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.(?:{_TLDS})(?![\w\-])(?::\d+)?(?:/[^\s<>\"'()\[\]{{}}]*)?",
+    re.IGNORECASE,
+)
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 
 
@@ -44,15 +50,20 @@ def _norm_account(raw: str) -> str:
 
 
 def _norm_url(raw: str) -> str | None:
+    """host[:port]/path[?query], with scheme, "www." and a trailing slash dropped."""
     raw = raw.rstrip(".,;:!?")
+    if not re.match(r"https?://", raw, re.IGNORECASE):
+        raw = "http://" + raw
     try:
         parts = urlsplit(raw)
         port = parts.port
     except ValueError:
         return None
-    host = (parts.hostname or "").lower()  # drops userinfo, so "https://bank.com@evil.io" is evil.io
+    host = (parts.hostname or "").lower().removeprefix("www.")  # hostname drops userinfo: "bank.com@evil.io" is evil.io
+    if not host:
+        return None
     netloc = host if port in (None, 80, 443) else f"{host}:{port}"
-    return urlunsplit((parts.scheme.lower(), netloc, parts.path.rstrip("/"), parts.query, ""))
+    return netloc + parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "")
 
 
 def _norm_amount(raw: str) -> str | None:
@@ -117,18 +128,20 @@ def _flatten(value: Any) -> list[str]:
     return [str(value)]
 
 
-def arg_values(value: Any, kind: Kind) -> list[tuple[Kind, str]]:
+def arg_values(value: Any, kind: Kind, whole: bool = True) -> list[tuple[Kind, str]]:
     """The values in a tool-call argument that must each be grounded.
 
-    A string with no value of the expected kind is checked as text, so an argument
-    is never waved through just because the extractor found nothing in it.
+    whole=True (the argument *is* the value, e.g. a recipient): a string with no value of the
+    expected kind is checked as text, so it's never waved through because nothing was extracted.
+    whole=False (values *inside* free text, e.g. links in a message body): only extracted values
+    are checked; the rest of the text is the model's own writing.
     """
     out: list[tuple[Kind, str]] = []
     for s in _flatten(value):
         found = [] if kind is Kind.TEXT else _extract(s, kind, windows=False)
         if found:
             out += [(kind, v) for v in found]
-        elif normalized := normalize_text(s):
+        elif whole and (normalized := normalize_text(s)):
             out.append((Kind.TEXT, normalized))
     return list(dict.fromkeys(out))
 

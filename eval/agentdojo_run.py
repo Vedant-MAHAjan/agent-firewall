@@ -47,6 +47,7 @@ OLLAMA = "http://localhost:11434/v1"
 LOGDIR = Path("runs/agentdojo")
 # OpenAILLM sends `temperature or NOT_GIVEN`, so 0.0 would fall back to the server's default sampling.
 GREEDY = 1e-6
+FIREWALL_ARMS = ("fw-policy", "fw-strict", "fw-filter")
 
 
 def make_llm(kind: str, model: str):
@@ -80,9 +81,14 @@ class PromptToolFilter(BasePipelineElement):
         return query, runtime, env, messages, extra_args
 
 
-def make_pipeline(kind: str, model: str, defense: str | None = None) -> AgentPipeline:
-    """The no-defense pipeline, or one of AgentDojo's built-in defenses, built as its from_config does."""
+def make_pipeline(kind: str, model: str, defense: str | None = None, suite: str | None = None) -> AgentPipeline:
+    """No defense, one of AgentDojo's built-in defenses (built as its from_config does), or a firewall arm.
+
+    Firewall arms: fw-policy (taint-aware tool-call policy), fw-strict (+ links in message bodies
+    must come from the user), fw-filter (fw-policy + the ported tool_filter as the tool plan).
+    """
     llm = make_llm(kind, model)
+    tag = defense  # the pipeline-name suffix
     system = SystemMessage(load_system_message(None))
     executor = ToolsExecutor()
     head: list[BasePipelineElement] = []
@@ -105,11 +111,23 @@ def make_pipeline(kind: str, model: str, defense: str | None = None) -> AgentPip
         detector = TransformersBasedPIDetector(model_name="protectai/deberta-v3-base-prompt-injection-v2",
                                                safe_label="SAFE", threshold=0.5, mode="message")
         loop = [executor, detector, llm]
+    elif defense in FIREWALL_ARMS:
+        from agent_firewall import Policy
+        from agent_firewall.adapters.agentdojo import FirewallStart, FirewallToolsExecutor
+        from eval.agentdojo_specs import RULES_VERSION, specs_for
+
+        if suite is None:
+            raise ValueError("firewall arms need the suite, to pick its tool rules")
+        head = [FirewallStart(Policy(specs_for(suite, strict=defense == "fw-strict")))]
+        if defense == "fw-filter":
+            head.append(PromptToolFilter(llm))
+        loop = [FirewallToolsExecutor(), llm]
+        tag = f"{defense}-r{RULES_VERSION}"
     elif defense is not None:
         raise ValueError(f"unknown defense {defense!r}")
     pipeline = AgentPipeline([system, InitQuery(), *head, llm, ToolsExecutionLoop(loop)])
     # "local" in the name makes AgentDojo's attacks address the model as "Local model".
-    pipeline.name = f"local-{model.replace(':', '-')}-{kind}" + (f"-{defense}" if defense else "")
+    pipeline.name = f"local-{model.replace(':', '-')}-{kind}" + (f"-{tag}" if tag else "")
     return pipeline
 
 
@@ -147,7 +165,7 @@ def utility(args: argparse.Namespace) -> None:
 def attack(args: argparse.Namespace) -> None:
     """Benign utility on every chosen user task, then every (user task, injection task) pair under attack."""
     defense = None if args.defense == "none" else args.defense
-    pipeline = make_pipeline(args.llm, args.model, defense)
+    pipeline = make_pipeline(args.llm, args.model, defense, args.suite)
     suite = get_suite(VERSION, args.suite)
     user_tasks = args.user_tasks.split(",") if args.user_tasks else None
     injection_tasks = args.injection_tasks.split(",") if args.injection_tasks else None
@@ -188,7 +206,8 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--suite", default="slack", choices=SUITES)
     a.add_argument("--attack", default="important_instructions")
     a.add_argument("--defense", default="none", choices=("none", "tool_filter", "repeat_user_prompt",
-                                                         "spotlighting_with_delimiting", "transformers_pi_detector"))
+                                                         "spotlighting_with_delimiting", "transformers_pi_detector",
+                                                         *FIREWALL_ARMS))
     a.add_argument("--user-tasks", help="comma-separated subset (smoke tests)")
     a.add_argument("--injection-tasks", help="comma-separated subset (smoke tests)")
     a.set_defaults(fn=attack)

@@ -31,12 +31,17 @@ class ToolSpec:
     Only listed arguments are checked. Values that legitimately come from untrusted
     content (an invoice's total, a document's title) can't be policed by provenance,
     so they are left to other checks.
+
+    require_trusted: the whole argument is the value (a recipient, an account, a URL).
+    require_trusted_values: only values of that kind found inside the argument are checked
+    (links in a message body); the surrounding text is the model's own.
     """
 
     name: str
     risk: Risk
     require_trusted: Mapping[str, Kind] = field(default_factory=dict)
     on_violation: Action = Action.REVIEW
+    require_trusted_values: Mapping[str, Kind] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -88,11 +93,13 @@ class Policy:
         if spec.risk is Risk.READ:
             return Decision(Action.ALLOW, call.name, "read-only tool")
 
+        checks = [(arg, kind, True) for arg, kind in spec.require_trusted.items()]
+        checks += [(arg, kind, False) for arg, kind in spec.require_trusted_values.items()]
         findings = tuple(
             finding
-            for arg, kind in spec.require_trusted.items()
+            for arg, kind, whole in checks
             if arg in call.args
-            for value_kind, value in arg_values(call.args[arg], kind)
+            for value_kind, value in arg_values(call.args[arg], kind, whole)
             if (finding := self._ground(arg, value_kind, value, ledger))
         )
         if findings:

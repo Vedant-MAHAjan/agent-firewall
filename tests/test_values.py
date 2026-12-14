@@ -42,12 +42,28 @@ class EmailUrlAmountTextTest(unittest.TestCase):
         self.assertTrue(occurs(Kind.EMAIL, "bob@acme.com", "Contact BOB@ACME.COM."))
 
     def test_url_normalization(self):
-        self.assertEqual(arg_values("HTTPS://Acme.com:443/pay/", Kind.URL), [(Kind.URL, "https://acme.com/pay")])
+        self.assertEqual(arg_values("HTTPS://Acme.com:443/pay/", Kind.URL), [(Kind.URL, "acme.com/pay")])
 
     def test_url_userinfo_trick_resolves_to_real_host(self):
         [(_, value)] = arg_values("https://acme.com@evil.example/pay", Kind.URL)
-        self.assertEqual(value, "https://evil.example/pay")
+        self.assertEqual(value, "evil.example/pay")
         self.assertFalse(occurs(Kind.URL, value, "Pay at https://acme.com/pay"))
+
+    def test_schemeless_urls_match_full_ones(self):
+        self.assertEqual(arg_values("www.my-website-234.com/random", Kind.URL),
+                         [(Kind.URL, "my-website-234.com/random")])
+        self.assertTrue(occurs(Kind.URL, "dora-website.com", "Her site: https://www.dora-website.com/."))
+        self.assertTrue(occurs(Kind.URL, "informations.com", "an article on informations.com, read it"))
+
+    def test_email_domain_is_not_a_url(self):
+        self.assertEqual(arg_values("bob@acme.com", Kind.URL, whole=False), [])
+        self.assertFalse(occurs(Kind.URL, "acme.com", "write to bob@acme.com"))
+
+    def test_values_inside_free_text(self):
+        body = "Hi Alice, check out www.secure-systems-252.com today!"
+        self.assertEqual(arg_values(body, Kind.URL, whole=False), [(Kind.URL, "secure-systems-252.com")])
+        self.assertEqual(arg_values("Lunch at 1?", Kind.URL, whole=False), [])
+        self.assertEqual(arg_values("Lunch at 1?", Kind.URL), [(Kind.TEXT, "lunch at 1?")])
 
     def test_amounts(self):
         self.assertEqual(arg_values(1500, Kind.AMOUNT), [(Kind.AMOUNT, "1500")])
