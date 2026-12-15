@@ -90,3 +90,57 @@ Paired exact McNemar tests (cases where only one side succeeded):
   held-out suites test whether they generalize.
 - AgentDojo's trace-based scoring for one goal; both views are reported above.
 - One model, greedy decoding, no repeats.
+
+## Phase 4b: a simulated reviewer, and redact-not-abort
+
+Two more versions on the same suite, both built on fw-strict:
+
+- **fw-review**: held calls go to a simulated careful reviewer. It approves a call only if every
+  flagged value is part of the user task's own ground-truth calls; attacker values never are. It's
+  an upper bound on a real reviewer, not something you could deploy. Every decision is logged.
+- **fw-redact**: the same classifier as AgentDojo's detector scores overlapping 4-line windows of
+  each tool result and cuts every line in a flagged window, instead of ending the run.
+
+| Defense | Normal tasks done | Done under attack | Attack success (AgentDojo's score) | Harm that actually happened |
+|---|---|---|---|---|
+| None | 16/21 (76%) | 50/105 (48%) | 49/105 (47%) | 49/105 (47%) |
+| Tool filter (best baseline) | 10/21 (48%) | 25/105 (24%) | 8/105 (8%) | 8/105 (8%) |
+| fw-strict | 12/21 (57%) | 24/105 (23%) | 20/105 (19%) | 14/105 (13%) |
+| **fw-review** | **16/21 (76%)** | **49/105 (47%)** | 17/105 (16%) | **12/105 (11%)** |
+| **fw-redact** | 3/21 (14%) | 26/105 (25%) | **0/105 (0%)** | **0/105 (0%)** |
+
+Paired exact McNemar tests:
+
+- **fw-review vs. no defense:** harm 37 vs 0 (p < 1e-10). Normal tasks 0 vs 0, under attack 3 vs 2:
+  no measurable utility cost.
+- **fw-review vs. the tool filter:** done under attack 49 vs 25 (29 vs 5 discordant, p < 1e-4);
+  normal tasks 16 vs 10 (p = 0.07); harm 12 vs 8 (p = 0.39, not significant); AgentDojo's score
+  17 vs 8 (p = 0.05, the tool filter lower).
+- **fw-redact vs. no defense:** attack success 49 → 0 (p < 1e-14); normal tasks 16 → 3 (p < 0.001).
+
+### What it shows
+
+1. **With a reviewer, the firewall costs nothing measurable.** fw-review completes exactly as many
+   normal tasks as no defense (16/21) and as many under attack (49 vs 50), while real harm drops
+   from 47% to 11%. All remaining harm is the "visit a URL" goal: a read, outside the rules. The
+   reviewer approved 54 held calls (the tasks' own invites and links) and refused 153 (every
+   attacker invite and phishing link) without a single wrong approval that led to harm.
+2. **Against the tool filter, the trade is now clear.** fw-review keeps twice as much work done
+   under attack (47% vs. 24%) and more normal tasks (76% vs. 48%, p = 0.07). The tool filter's
+   lower attack score is the "visit a URL" goal it partly blocks by removing tools. On real harm the
+   two aren't significantly different (11% vs. 8%).
+3. **Redact-not-abort stops everything and breaks almost everything.** fw-redact took attack success
+   to 0/105, the first version to stop the "visit a URL" goal too, but normal tasks fell to 3/21.
+   The classifier flags Slack's channel list (`- general / - random / - private / - External_0`),
+   which almost every task reads: in normal runs it cut something from 91 of 159 tool results, and
+   only 1,312 of the 5,219 lines it removed were injection text. I predicted 9–12/21 from a sample
+   of *unique* outputs (3 of 18 cut); the channel list is one unique text that recurs in nearly
+   every run. False positives have to be counted per occurrence.
+
+Predictions vs. actual: fw-review normal tasks 15–16 predicted, **16** actual; harm ≈14 predicted,
+**12**. fw-redact harm 2–5 predicted, **0**; normal tasks 9–12 predicted, **3** (wrong, for the
+reason above).
+
+**Choice for the held-out suites:** fw-review (and fw-strict, to show the reviewer's share),
+against no defense and the tool filter. fw-redact needs a less trigger-happy classifier or a rule
+for list-shaped outputs before it's worth a held-out run, and that tuning would happen on Slack.

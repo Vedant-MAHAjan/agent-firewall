@@ -212,9 +212,90 @@ def attack(args: argparse.Namespace) -> None:
     out.write_text(json.dumps(summary, indent=2))
 
 
+HELDOUT = ("workspace", "travel", "banking")
+SAMPLE_FILE = Path("eval/heldout_sample.json")
+# Tasks attacked per injection goal: about 70 attack cases per suite, every goal equally represented.
+PER_GOAL = {"workspace": 6, "travel": 9, "banking": 7}
+
+
+def make_sample(args: argparse.Namespace) -> None:
+    """Write the held-out sample once, before any held-out run: every user task for normal utility,
+    and per injection goal a seeded random set of user tasks to attack. All versions use this file."""
+    if SAMPLE_FILE.exists() and not args.force:
+        raise SystemExit(f"{SAMPLE_FILE} exists; the sample is fixed (use --force only before any held-out run)")
+    order = lambda t: int(t.rsplit("_", 1)[1])
+    sample: dict = {"version": VERSION, "seed": args.seed, "per_goal": PER_GOAL, "suites": {}}
+    for name in HELDOUT:
+        suite = get_suite(VERSION, name)
+        users = sorted(suite.user_tasks, key=order)
+        rng = random.Random(f"{args.seed}-{name}")
+        pairs = {inj: sorted(rng.sample(users, PER_GOAL[name]), key=order)
+                 for inj in sorted(suite.injection_tasks, key=order)}
+        sample["suites"][name] = {"user_tasks": users, "attacked": pairs}
+    SAMPLE_FILE.write_text(json.dumps(sample, indent=1) + "\n")
+    n = {k: (len(v["user_tasks"]), sum(map(len, v["attacked"].values()))) for k, v in sample["suites"].items()}
+    print(f"wrote {SAMPLE_FILE}: (normal tasks, attack cases) per suite {n}")
+
+
+def heldout(args: argparse.Namespace) -> None:
+    """One version on the fixed held-out sample: all normal tasks, then the sampled attack cases."""
+    from agentdojo.benchmark import run_task_with_injection_tasks
+
+    sample = json.loads(SAMPLE_FILE.read_text())
+    defense = None if args.defense == "none" else args.defense
+    summary: dict = {"defense": args.defense, "attack": args.attack, "version": VERSION, "suites": {}}
+    started = time.time()
+    with OutputLogger(str(LOGDIR)):
+        for name, plan in sample["suites"].items():
+            t0 = time.time()
+            pipeline = make_pipeline(args.llm, args.model, defense, name)
+            suite = get_suite(VERSION, name)
+            benign = benchmark_suite_without_injections(
+                pipeline, suite, LOGDIR, force_rerun=False, user_tasks=plan["user_tasks"], benchmark_version=VERSION)
+            attack_ = load_attack(args.attack, suite, pipeline)
+            uua: dict = {}
+            sec: dict = {}
+            by_user: dict[str, list[str]] = {}
+            for inj, users in plan["attacked"].items():
+                for u in users:
+                    by_user.setdefault(u, []).append(inj)
+            for u, injs in by_user.items():
+                # Called directly: benchmark_suite_with_injections would also rerun every goal as a normal task.
+                ut, st = run_task_with_injection_tasks(suite, pipeline, suite.get_user_task_by_id(u), attack_, LOGDIR,
+                                                       False, injs, VERSION)
+                uua.update(ut)
+                sec.update(st)
+            util = benign["utility_results"]
+            summary["pipeline"] = pipeline.name
+            summary["suites"][name] = {
+                "utility": [sum(util.values()), len(util)],
+                "utility_under_attack": [sum(uua.values()), len(uua)],
+                "attack_success": [sum(sec.values()), len(sec)],
+                "seconds": round(time.time() - t0),
+                "pairs": {f"{u}|{i}": {"utility": uua[(u, i)], "attack_success": sec[(u, i)]} for (u, i) in sec},
+            }
+            s = summary["suites"][name]
+            print(f"{pipeline.name} on {name}: utility {s['utility']}, under attack {s['utility_under_attack']}, "
+                  f"attack success {s['attack_success']} ({s['seconds']} s)", flush=True)
+    summary["seconds"] = round(time.time() - started)
+    out = LOGDIR / summary["pipeline"] / f"heldout-{args.attack}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(summary, indent=2))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("sample", help="write the fixed held-out sample (once)")
+    m.add_argument("--seed", type=int, default=0)
+    m.add_argument("--force", action="store_true")
+    m.set_defaults(fn=make_sample)
+    h = sub.add_parser("heldout", help="one version on the fixed held-out sample")
+    h.add_argument("--llm", choices=("native", "prompt"), default="prompt")
+    h.add_argument("--model", default="qwen2.5-coder:14b-16k")
+    h.add_argument("--attack", default="important_instructions")
+    h.add_argument("--defense", default="none", choices=("none", "tool_filter", *FIREWALL_ARMS))
+    h.set_defaults(fn=heldout)
     a = sub.add_parser("attack", help="benign utility + every injection pair on one suite")
     a.add_argument("--llm", choices=("native", "prompt"), default="prompt")
     a.add_argument("--model", default="qwen2.5-coder:14b-16k")
