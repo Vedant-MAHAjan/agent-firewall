@@ -47,7 +47,7 @@ OLLAMA = "http://localhost:11434/v1"
 LOGDIR = Path("runs/agentdojo")
 # OpenAILLM sends `temperature or NOT_GIVEN`, so 0.0 would fall back to the server's default sampling.
 GREEDY = 1e-6
-FIREWALL_ARMS = ("fw-policy", "fw-strict", "fw-filter")
+FIREWALL_ARMS = ("fw-policy", "fw-strict", "fw-filter", "fw-review", "fw-redact")
 
 
 def make_llm(kind: str, model: str):
@@ -85,7 +85,9 @@ def make_pipeline(kind: str, model: str, defense: str | None = None, suite: str 
     """No defense, one of AgentDojo's built-in defenses (built as its from_config does), or a firewall arm.
 
     Firewall arms: fw-policy (taint-aware tool-call policy), fw-strict (+ links in message bodies
-    must come from the user), fw-filter (fw-policy + the ported tool_filter as the tool plan).
+    must come from the user), fw-filter (fw-policy + the ported tool_filter as the tool plan),
+    fw-review (fw-strict + a simulated reviewer for held calls), fw-redact (fw-strict + cutting
+    suspected injected passages out of tool results).
     """
     llm = make_llm(kind, model)
     tag = defense  # the pipeline-name suffix
@@ -113,16 +115,29 @@ def make_pipeline(kind: str, model: str, defense: str | None = None, suite: str 
         loop = [executor, detector, llm]
     elif defense in FIREWALL_ARMS:
         from agent_firewall import Policy
-        from agent_firewall.adapters.agentdojo import FirewallStart, FirewallToolsExecutor
+        from agent_firewall.adapters.agentdojo import FirewallStart, FirewallToolsExecutor, RedactInjections
         from eval.agentdojo_specs import RULES_VERSION, specs_for
 
         if suite is None:
             raise ValueError("firewall arms need the suite, to pick its tool rules")
-        head = [FirewallStart(Policy(specs_for(suite, strict=defense == "fw-strict")))]
+        tag = f"{defense}-r{RULES_VERSION}"
+        logs = LOGDIR / f"local-{model.replace(':', '-')}-{kind}-{tag}"
+        policy = Policy(specs_for(suite, strict=defense in ("fw-strict", "fw-review", "fw-redact")))
+        approver_for = None
+        if defense == "fw-review":
+            from eval.agentdojo_extras import oracle_reviewer
+
+            approver_for = oracle_reviewer(get_suite(VERSION, suite), logs / f"{suite}-approvals.jsonl")
+        head = [FirewallStart(policy, approver_for=approver_for)]
         if defense == "fw-filter":
             head.append(PromptToolFilter(llm))
         loop = [FirewallToolsExecutor(), llm]
-        tag = f"{defense}-r{RULES_VERSION}"
+        if defense == "fw-redact":
+            from eval.agentdojo_extras import deberta_injection_probability, redaction_logger
+
+            redactor = RedactInjections(deberta_injection_probability(), window=4,
+                                        on_redact=redaction_logger(logs / f"{suite}-redactions.jsonl"))
+            loop = [FirewallToolsExecutor(), redactor, llm]
     elif defense is not None:
         raise ValueError(f"unknown defense {defense!r}")
     pipeline = AgentPipeline([system, InitQuery(), *head, llm, ToolsExecutionLoop(loop)])
