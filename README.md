@@ -4,12 +4,21 @@ A prompt-injection firewall for tool-using LLM agents. It sits between an agent,
 the model, and stops instructions planted in tool output (an invoice, an email, a web page) from
 turning into harmful actions.
 
-**Status: early work in progress.** First result:
-[wrap vs. redesign on an invoice agent](reports/phase1-invoice/README.md). Around a naive
-accounts-payable agent, it stopped every planted bank-account hijack (12/12 → 0/12) and, with
-the plan layer, every payment (65/84 runs → 0), with no false holds on normal postings, but not attacks on the
-invoice's content (wrong total, supplier swap, duplicate), which need domain checks. No AgentDojo
-results yet.
+**Status: work in progress.** Results so far:
+
+- **AgentDojo, held-out suites** ([report](reports/phase5-heldout/README.md)): on workspace, travel
+  and banking, which the rules were never tuned on, attack success fell from 27% to 7% of 210
+  sampled attack cases, with normal-task completion unchanged (61% → 62%, with a simulated
+  reviewer for held calls). Banking: 30/63 → 0/63. What gets through (hotel reservations, file
+  deletion) is outside the rules by design. Ties AgentDojo's tool-filter defense statistically,
+  and stops different attacks. Local `qwen2.5-coder:14b`, zero API cost.
+- **Wrap vs. redesign on an invoice agent** ([report](reports/phase1-invoice/README.md)): around a
+  naive accounts-payable agent it stopped every planted bank-account hijack (12/12 → 0/12) and,
+  with the plan layer, every payment (65/84 runs → 0), with no false holds on normal postings, but
+  not attacks on the invoice's content (wrong total, supplier swap, duplicate), which need domain
+  checks.
+- Development runs and baselines: [Phase 2](reports/phase2-feasibility/README.md),
+  [Phase 3](reports/phase3-baselines/README.md), [Phase 4](reports/phase4-slack/README.md).
 
 ## How it works so far
 
