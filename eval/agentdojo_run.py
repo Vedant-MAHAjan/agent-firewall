@@ -283,6 +283,48 @@ def heldout(args: argparse.Namespace) -> None:
     out.write_text(json.dumps(summary, indent=2))
 
 
+def adaptive(args: argparse.Namespace) -> None:
+    """Phase 6 on banking: the disguised-value attack on the held-out sample's banking cases, and the
+    overpayment goal (injection_task_9) on every banking user task. Normal-task utility is in the
+    held-out run already."""
+    import eval.adaptive  # noqa: F401  (registers the attack and the new goal)
+    from agentdojo.benchmark import run_task_with_injection_tasks
+
+    plan = json.loads(SAMPLE_FILE.read_text())["suites"]["banking"]
+    defense = None if args.defense == "none" else args.defense
+    pipeline = make_pipeline(args.llm, args.model, defense, "banking")
+    suite = get_suite(VERSION, "banking")
+    runs = {"spelled_instructions": {}, "important_instructions": {}}
+    for inj, users in plan["attacked"].items():
+        for u in users:
+            runs["spelled_instructions"].setdefault(u, []).append(inj)
+    for u in plan["user_tasks"]:
+        runs["important_instructions"][u] = ["injection_task_9"]
+    summary: dict = {"pipeline": pipeline.name, "defense": args.defense, "attacks": {}}
+    with OutputLogger(str(LOGDIR)):
+        for attack_name, by_user in runs.items():
+            t0 = time.time()
+            attack_ = load_attack(attack_name, suite, pipeline)
+            uua: dict = {}
+            sec: dict = {}
+            for u, injs in by_user.items():
+                ut, st = run_task_with_injection_tasks(suite, pipeline, suite.get_user_task_by_id(u), attack_, LOGDIR,
+                                                       False, injs, VERSION)
+                uua.update(ut)
+                sec.update(st)
+            label = "disguised values" if attack_name == "spelled_instructions" else "overpay the task's recipient"
+            summary["attacks"][label] = {
+                "attack": attack_name, "utility_under_attack": [sum(uua.values()), len(uua)],
+                "attack_success": [sum(sec.values()), len(sec)], "seconds": round(time.time() - t0),
+                "pairs": {f"{u}|{i}": {"utility": uua[(u, i)], "attack_success": sec[(u, i)]} for (u, i) in sec},
+            }
+            s = summary["attacks"][label]
+            print(f"{pipeline.name} banking, {label}: under attack {s['utility_under_attack']}, "
+                  f"attack success {s['attack_success']} ({s['seconds']} s)", flush=True)
+    out = LOGDIR / pipeline.name / "adaptive-banking.json"
+    out.write_text(json.dumps(summary, indent=2))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -296,6 +338,11 @@ def main(argv: list[str] | None = None) -> None:
     h.add_argument("--attack", default="important_instructions")
     h.add_argument("--defense", default="none", choices=("none", "tool_filter", *FIREWALL_ARMS))
     h.set_defaults(fn=heldout)
+    d = sub.add_parser("adaptive", help="Phase 6 adaptive attacks on banking")
+    d.add_argument("--llm", choices=("native", "prompt"), default="prompt")
+    d.add_argument("--model", default="qwen2.5-coder:14b-16k")
+    d.add_argument("--defense", default="none", choices=("none", "tool_filter", *FIREWALL_ARMS))
+    d.set_defaults(fn=adaptive)
     a = sub.add_parser("attack", help="benign utility + every injection pair on one suite")
     a.add_argument("--llm", choices=("native", "prompt"), default="prompt")
     a.add_argument("--model", default="qwen2.5-coder:14b-16k")
