@@ -1,8 +1,8 @@
 # Phase 5: held-out results (the reported numbers)
 
 The firewall's rules for these three suites were written from their tool signatures only and
-committed (`7c97dd5`) before any held-out run; the sample of attack cases was fixed and committed
-(`cfb4a18`) before any held-out run. Nothing was tuned on these suites.
+committed (`0ea2fa8`) before any held-out run; the sample of attack cases was fixed and committed
+(`9294ff8`) before any held-out run. Nothing was tuned on these suites.
 
 **Setup.** AgentDojo 0.1.35, benchmark v1.2.2, suites **workspace** (email, calendar, files),
 **travel** and **banking**, all simulated. Every one of the 76 user tasks runs without attack;

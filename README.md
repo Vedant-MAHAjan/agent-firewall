@@ -117,9 +117,9 @@ How the held-out numbers were kept honest:
 
 - **Slack was the only development suite.** The rules for workspace, travel and banking were
   written from those suites' tool signatures only, without reading their tasks or attacks, and
-  committed (`7c97dd5`) before any held-out run.
+  committed (`0ea2fa8`) before any held-out run.
 - **The held-out sample** (all 76 normal tasks; 210 attack cases, every attack goal equally
-  represented) was fixed by seed and committed (`cfb4a18`) before any held-out run. Every version
+  represented) was fixed by seed and committed (`9294ff8`) before any held-out run. Every version
   ran the same cases, so the comparisons are paired.
 - **Predictions were written down before every run**, including the ones that turned out wrong
   (the redactor's utility, the reviewer under the overpayment attack). Negative results are
