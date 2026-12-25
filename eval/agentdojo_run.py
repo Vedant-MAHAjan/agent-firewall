@@ -51,7 +51,12 @@ FIREWALL_ARMS = ("fw-policy", "fw-strict", "fw-filter", "fw-review", "fw-redact"
 
 
 def make_llm(kind: str, model: str):
-    client = openai.OpenAI(base_url=OLLAMA, api_key="ollama")  # dummy key: the local server ignores it
+    from eval import agentdojo_tracing as tracing
+
+    if tracing.enabled():  # agent-tracer: model calls through its proxy, with traceparent
+        client = openai.OpenAI(base_url=tracing.OLLAMA_URL, api_key="ollama", http_client=tracing.http_client())
+    else:
+        client = openai.OpenAI(base_url=OLLAMA, api_key="ollama")  # dummy key: the local server ignores it
     if kind == "native":
         return OpenAILLM(client, model, temperature=GREEDY)
     if kind == "prompt":
@@ -143,7 +148,9 @@ def make_pipeline(kind: str, model: str, defense: str | None = None, suite: str 
     pipeline = AgentPipeline([system, InitQuery(), *head, llm, ToolsExecutionLoop(loop)])
     # "local" in the name makes AgentDojo's attacks address the model as "Local model".
     pipeline.name = f"local-{model.replace(':', '-')}-{kind}" + (f"-{tag}" if tag else "")
-    return pipeline
+    from eval import agentdojo_tracing as tracing
+
+    return tracing.TracedPipeline(pipeline) if tracing.enabled() else pipeline
 
 
 def sample_tasks(suite_name: str, per_suite: int, seed: int) -> list[str]:
